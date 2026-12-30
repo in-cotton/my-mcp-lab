@@ -1,5 +1,14 @@
 # 독서 도우미 MCP (reading-helper)
 
+<p align="center">
+  <img src="./assets/_main.png" width="45%">
+  <img src="./assets/_recommend1.png" width="45%">
+</p>
+<p align="center">
+  <img src="./assets/_recommend2.png" width="45%">
+  <img src="./assets/_recommend3.png" width="45%">
+</p>
+
 AI는 내가 산 책, 읽은 책, 읽고 싶은 책과 지금의 베스트셀러를 혼자서는 모릅니다. 이 MCP 서버가 도구 네 개로 알려 줍니다.
 
 | 폴더 | 하는 일 |
