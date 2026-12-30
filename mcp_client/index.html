@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>독서 도우미</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='2' y='3' width='3' height='11' fill='%23b8e2c4'/><rect x='6' y='1' width='4' height='13' fill='%23b5d0ee'/><rect x='11' y='4' width='3' height='10' fill='%23ddd2f5'/></svg>">
+<style>
+  /* 색은 여기에서만 정한다 */
+  :root {
+    color-scheme: light dark;
+    --ground: #eef1f4; --panel: #ffffff; --ink: #17212b; --muted: #566473; --line: #d3dae1;
+    --accent: #1d5c86; --on-accent: #ffffff; --mine: #dfeaf2; --board: #b9c3cd; --error: #a3261d;
+    /* 책 색(파스텔)의 색조: 읽는 중은 초록, 구매함은 보라, 완독은 파랑 */
+    --reading: 142; --owned: 264; --done: 201; --wish: #e4e7eb; --on-book: #232a3a; --mark: #ec7f78; --star: #e3a008; --check: #3a6cab;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ground: #11181f; --panel: #1a232c; --ink: #e6ecf1; --muted: #9dabb8; --line: #2f3b47;
+      --accent: #7dbbe3; --on-accent: #0d1821; --mine: #243646; --board: #43515e; --error: #ff9a90;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100dvh; padding: 16px; display: grid; gap: 16px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); /* 내 서재와 독서 도우미를 반반으로 */
+    background: var(--ground); color: var(--ink);
+    font: 16px/1.65 "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    word-break: keep-all; overflow-wrap: anywhere;
+  }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  h1, h2, h3, p { margin: 0; }
+  [hidden] { display: none !important; }
+
+  /* 화면의 큰 영역은 모두 이 둥근 상자에 담는다 */
+  .box { background: var(--panel); border-radius: 18px; padding: 18px 20px; }
+
+  /* 왼쪽: 서재 이름과 찾기 / 책 정보 / 상태별 책장 */
+  #library, #talk { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+  #library { container-type: inline-size; }
+  /* 책장과 책 정보. 책을 누르면 책 정보가 책장 오른쪽에 뜬다 */
+  #pane { flex: 1; min-height: 0; display: flex; gap: 12px; }
+  #library h1 { font-size: 24px; line-height: 1.3; }
+  #head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; flex: none; }
+  #total { margin-right: auto; color: var(--muted); font-size: 14px; }
+  #find { width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid transparent; border-radius: 10px; background: var(--ground); }
+  #shelves { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; border-radius: 18px; display: flex; flex-direction: column; gap: 12px; scrollbar-width: none; }
+  .shelf { flex: none; }
+  .shelf h2 { font-size: 15px; display: flex; justify-content: space-between; }
+  .shelf h2 span { color: var(--muted); font-weight: 400; }
+  .row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 22px 4px; padding-top: 22px; border-bottom: 6px solid var(--board); }
+  .book { position: relative; transition: transform .15s; }
+  .book:hover, .book.picked { transform: translateY(-6px); }
+  /* 읽는 중인 책 위로 삐져나온 책갈피 */
+  .book.읽는중::after {
+    content: ""; position: absolute; top: -13px; left: 12px; width: 14px; height: 36px; background: var(--mark);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%); pointer-events: none;
+  }
+  /* 완독한 책 위의 체크 마크 */
+  .book.완독::after {
+    content: "✓"; position: absolute; top: -11px; left: 8px; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--check); color: #fff; font-size: 14px; font-weight: 700; line-height: 22px; text-align: center;
+    box-shadow: 0 0 0 2px var(--panel); pointer-events: none;
+  }
+  .spine {
+    display: block; width: 38px; padding: 10px 0; border: 0; border-radius: 3px 3px 0 0; color: var(--on-book);
+    writing-mode: vertical-rl; font-size: 13px; line-height: 38px; text-align: start;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  /* --tint(-2~2)는 책마다 다르다. 색조와 밝기를 조금씩 바꿔서 같은 계열 안에서 색이 달라 보인다 */
+  .읽는중 { --hue: var(--reading); }
+  .구매함 { --hue: var(--owned); }
+  .완독 { --hue: var(--done); }
+  .spine { background: hsl(calc(var(--hue) + var(--tint) * 6) 56% calc(82% + var(--tint) * 2%)); }
+  /* 책갈피와 체크 마크가 제목을 가리지 않게 제목을 조금 아래에서 시작한다 */
+  .읽는중 .spine { padding-top: 29px; }
+  .완독 .spine { padding-top: 19px; }
+  /* 위시리스트는 아직 내 책이 아니라서 연한 회색에 점선 테두리로 그린다 */
+  .위시리스트 .spine { background: var(--wish); border: 1.5px dashed #8a95a1; border-bottom: 0; line-height: 35px; }
+
+  /* 책 정보: 위에는 표지와 기본 정보, 아래에는 별점과 발췌 문장 */
+  #detail { order: 1; flex: 1.2; min-width: 0; align-self: flex-start; max-height: 100%; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+  /* 제목 줄은 늘 보이고, 누르면 아래 내용이 펼쳐지거나 접힌다 */
+  #bar { flex: none; font-size: 15px; }
+  #fold { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 13px 20px; border: 0; border-radius: inherit; background: none; color: var(--ink); font-weight: 600; text-align: left; }
+  #fold svg { width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; transform: rotate(180deg); transition: transform .35s ease; }
+  #fold:hover svg { stroke: var(--ink); }
+  #detail.open #fold svg { transform: none; } /* 펼치면 ^, 접으면 아래쪽 화살표 */
+  /* 내용의 높이를 0에서 끝까지 천천히 바꿔서 도르륵 움직이게 한다 */
+  #roll { display: grid; grid-template-rows: 0fr; min-height: 0; visibility: hidden; transition: grid-template-rows .35s ease, visibility .35s; }
+  #detail.open #roll { grid-template-rows: 1fr; visibility: visible; }
+  #roll > div { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  @media (prefers-reduced-motion: reduce) { #roll, #fold svg { transition: none; } }
+  #book { min-height: 0; padding: 16px 20px 18px; border-top: 1px solid var(--line); overflow-y: auto; scrollbar-width: thin; }
+  /* 내 서재가 좁으면 옆에 놓을 자리가 없어서 책장 위에 둔다 */
+  @container (max-width: 520px) {
+    #pane { flex-direction: column; }
+    #detail { order: 0; flex: none; align-self: stretch; max-height: 62%; }
+  }
+  .about { display: flex; gap: 16px; }
+  .about > div:last-child { flex: 1; min-width: 0; }
+  .status { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  #detail .status .plain { margin-top: 0; }
+  #detail .status [aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .when { flex-wrap: wrap; margin-top: 10px; }
+  .mine h4 { margin: 14px 0 4px; font-size: 14px; }
+  .rate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .stars { display: flex; }
+  .stars button { padding: 2px; border: 0; background: none; }
+  /* --fill(0~100%)만큼 왼쪽부터 노란색으로 채운 별 */
+  .stars span {
+    display: block; width: 25px; height: 24px;
+    background: linear-gradient(90deg, var(--star) var(--fill), var(--board) var(--fill));
+    clip-path: polygon(50% 0, 62% 36%, 100% 38%, 70% 61%, 81% 98%, 50% 76%, 19% 98%, 30% 61%, 0 38%, 38% 36%);
+  }
+  .score { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+  .score input { width: 68px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); font-size: 15px; }
+  .when input { width: 150px; }
+  #detail .score .plain { margin-top: 0; }
+  .quotes { margin: 0; padding: 0; list-style: none; }
+  .quotes li { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 6px; padding: 8px 12px; border-radius: 10px; background: var(--ground); font-size: 15px; }
+  .quotes span { flex: 1; min-width: 0; white-space: pre-wrap; }
+  .quotes button { flex: none; padding: 2px 4px; border: 0; background: none; color: var(--muted); font-size: 13px; }
+  .quotes button:hover { color: var(--error); }
+  .mine textarea { display: block; overflow-y: auto; resize: vertical; width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 15px; }
+  #detail h3 { font-size: 17px; line-height: 1.4; }
+  #detail p { font-size: 14px; color: var(--muted); }
+  #detail .review { margin-top: 8px; color: var(--ink); font-size: 15px; white-space: pre-wrap; }
+  #detail .plain { margin-top: 10px; }
+  #detail .error { color: var(--error); }
+  #detail a { color: var(--accent); }
+  .cover { flex: none; width: 104px; }
+  .cover img, .cover .none { display: block; width: 104px; border-radius: 6px; }
+  .cover img { height: auto; box-shadow: 0 2px 8px rgb(0 0 0 / .22); }
+  .cover .none { height: 150px; padding: 10px; background: var(--ground); color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .empty { color: var(--muted); font-size: 15px; }
+
+  /* 오른쪽: 대화 상자와 입력 상자 */
+  #chat { flex: 1; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+  #top { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 6px; }
+  #top h2 { font-size: 17px; }
+  .plain { padding: 6px 12px; border: 0; border-radius: 10px; background: var(--ground); font-size: 14px; }
+  .plain:hover { background: var(--mine); }
+  .plain:disabled { opacity: .5; cursor: default; }
+  #log { flex: 1; overflow-y: auto; padding: 14px 20px; scrollbar-width: thin; }
+  #log > * { max-width: 720px; margin: 0 auto 20px; }
+  #hello h3 { font-size: 22px; line-height: 1.4; margin-bottom: 12px; }
+  #hello div { display: flex; flex-wrap: wrap; gap: 8px; }
+  .me { width: fit-content; margin-right: max(0px, calc((100% - 720px) / 2)) !important; margin-left: auto !important; padding: 8px 14px; border-radius: 14px 14px 3px 14px; background: var(--mine); white-space: pre-wrap; }
+  .ai > * + * { margin-top: 8px; }
+  .ai ul, .ai ol { margin-bottom: 0; padding-left: 22px; }
+  .ai a { color: var(--accent); }
+  /* 표지가 있는 책은 글 왼쪽에 작은 표지를 놓는다 */
+  .with-cover { display: flow-root; margin: 10px 0; }
+  li.with-cover { display: flow-root list-item; } /* 순위 번호가 사라지지 않게 한다 */
+  .with-cover > img { float: left; width: 64px; height: auto; margin: 4px 14px 4px 0; border-radius: 4px; box-shadow: 0 1px 5px rgb(0 0 0 / .22); }
+  .used { font-size: 13px; color: var(--muted); }
+  .wait { color: var(--muted); }
+  .error { color: var(--error); }
+  form.box { flex: none; padding: 10px 10px 10px 20px; display: flex; gap: 10px; align-items: flex-end; }
+  form.box:focus-within { outline: 2px solid var(--accent); }
+  #question { flex: 1; min-width: 0; resize: none; overflow-y: hidden; max-height: 160px; padding: 9px 0; border: 0; outline: 0 !important; background: transparent; }
+  #send { padding: 9px 18px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 600; white-space: nowrap; }
+  #send:disabled { opacity: .5; cursor: default; }
+
+  @media (max-width: 800px) {
+    body { padding: 10px; gap: 10px; height: auto; min-height: 100dvh; grid-template-columns: minmax(0, 1fr); align-content: start; }
+    #talk { order: -1; height: calc(100dvh - 90px); } /* 대화를 먼저 보여 주고, 아래로 내리면 서재가 나온다 */
+    #shelves { overflow: visible; }
+    #pane #detail { max-height: none; }
+    #book { overflow: visible; }
+  }
+  @media (prefers-reduced-motion: reduce) { .book { transition: none; } }
+</style>
+</head>
+<body>
+<aside id="library" aria-label="내 서재">
+  <header class="box" id="head">
+    <h1>내 서재</h1>
+    <p id="total">불러오는 중</p>
+    <input id="find" type="search" placeholder="제목이나 저자로 찾기" aria-label="내 서재에서 제목이나 저자로 찾기">
+  </header>
+  <div id="pane">
+    <section class="box" id="detail" aria-label="책 정보">
+      <h2 id="bar"><button id="fold" type="button" aria-expanded="false" aria-controls="roll">책 정보<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7"/></svg></button></h2>
+      <div id="roll"><div><div id="book"></div></div></div>
+    </section>
+    <div id="shelves"></div>
+  </div>
+</aside>
+
+<main id="talk">
+  <section class="box" id="chat">
+    <div id="top"><h2>독서 도우미</h2><button class="plain" id="reset" type="button">새 대화</button></div>
+    <div id="log" aria-live="polite"></div>
+  </section>
+  <form class="box" id="form">
+    <textarea id="question" rows="1" placeholder="예: 채식주의자 다 읽었어" aria-label="질문"></textarea>
+    <button id="send">보내기</button>
+  </form>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+// 책장은 두 영역이다. 읽는 중인 책은 이미 가진 책이라 "구매한 책"에 넣는다
+const SHELVES = [
+  { name: "위시 리스트", statuses: ["위시리스트"], empty: "읽고 싶은 책이 아직 없습니다." },
+  { name: "구매한 책", statuses: ["읽는 중", "구매함", "완독"], empty: "구매한 책이 아직 없습니다." },
+];
+const TOOL_NAMES = { find_books: "예스24 찾기", save_book: "내 서재 저장", get_my_library: "내 서재 조회" };
+const EXAMPLES = ["내 서재 보여 줘", "요즘 소설 베스트셀러 알려 줘", "내가 읽은 책을 보고 다음 책을 추천해 줘"];
+let books = [], picked = null, opened = false, chatId = newId(), busy = false;
+
+function newId() { return Math.random().toString(36).slice(2) + Date.now(); }
+
+// 태그를 만든다. 글자는 textContent로만 넣어서 책 제목이나 답에 섞인 코드가 실행되지 않게 한다
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+// ---------- 책장 ----------
+async function loadLibrary() {
+  try {
+    const response = await fetch("/api/library");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    books = data.books;
+    drawLibrary();
+  } catch {
+    $("total").textContent = "서재를 불러오지 못했습니다. 터미널에서 웹사이트가 켜져 있는지 확인해 주세요.";
+  }
+}
+
+// 책 정보를 펼치거나 접는다. 접어도 마지막에 본 책을 기억해서, 다시 펼치면 그 책이 나온다
+function openDetail(open, isbn = picked) {
+  opened = open;
+  picked = isbn;
+  drawLibrary();
+  $("detail").classList.toggle("open", open);
+  $("fold").setAttribute("aria-expanded", open);
+  if (!open) return;
+  // 넓은 화면에서는 고른 책을, 휴대폰에서는 책 정보를 보이게 한다
+  (innerWidth > 800 ? document.querySelector(".picked") : $("detail"))?.scrollIntoView({ block: "nearest" });
+}
+
+function drawLibrary() {
+  const squash = (text) => (text || "").replace(/\s/g, "").toLowerCase();
+  const word = squash($("find").value);
+  const shown = books.filter((book) => squash(book.title).includes(word) || squash(book.author).includes(word));
+  $("total").textContent = word ? `${books.length}권 중 ${shown.length}권` : `모두 ${books.length}권`;
+  $("shelves").replaceChildren();
+  for (const { name, statuses, empty } of SHELVES) {
+    // statuses에 적힌 순서(읽는 중 → 구매함 → 완독)로 꽂는다. 같은 상태끼리는 최근에 추가한 책이 앞이다
+    const group = statuses.flatMap((status) => shown.filter((book) => book.status === status));
+    const done = group.filter((book) => book.status === "완독").length;
+    const shelf = el("section", "shelf box"), title = el("h2", "", name), row = el("div", "row");
+    title.append(el("span", "", `${group.length}권` + (done ? ` (완독 ${done}권)` : "")));
+    for (const book of group) {
+      const chosen = opened && picked === book.isbn;
+      const holder = el("div", `book ${book.status.replace(" ", "")}`), spine = el("button", "spine", book.title);
+      holder.classList.toggle("picked", chosen);
+      spine.type = "button";
+      spine.title = `${book.title} (${book.status})`;
+      spine.setAttribute("aria-label", spine.title);
+      spine.style.height = 138 + (Number(book.isbn.slice(-3)) % 5) * 9 + "px"; // 책마다 키가 조금씩 다르다
+      spine.style.setProperty("--tint", (Math.floor(Number(book.isbn.slice(-4)) / 10) % 5) - 2); // 같은 책은 늘 같은 색이다
+      spine.setAttribute("aria-pressed", chosen);
+      spine.onclick = () => openDetail(!chosen, book.isbn); // 보고 있는 책을 한 번 더 누르면 접힌다
+      holder.append(spine);
+      row.append(holder);
+    }
+    shelf.append(title, group.length ? row : el("p", "empty", word ? "맞는 책이 없습니다." : empty));
+    $("shelves").append(shelf);
+  }
+  drawDetail(books.find((book) => book.isbn === picked));
+}
+
+// 예스24 표지 주소일 때만 그림을 만든다
+function coverImage(address, title) {
+  if (!/^https:\/\/image\.yes24\.com\//.test(address || "")) return null;
+  const image = el("img");
+  image.src = address;
+  image.alt = `${title} 표지`;
+  image.referrerPolicy = "no-referrer";
+  return image;
+}
+
+const found = {}; // 한 번 찾은 표지, 링크, 출판사, 출간일을 기억한다
+let drawn = "";   // 지금 그려진 책 정보. 바뀐 것이 없으면 다시 그리지 않는다
+
+function button(className, text, onclick) {
+  const node = el("button", className, text);
+  node.type = "button";
+  node.onclick = onclick;
+  return node;
+}
+
+// 바꾼 항목을 저장하고 서재를 다시 불러온다. 문제가 생기면 error 자리에 이유를 적는다
+async function saveBook(book, change, error) {
+  error.textContent = "";
+  const old = "웹사이트가 옛 버전입니다. 터미널에서 Ctrl + C로 끄고 다시 켜 주세요.";
+  try {
+    const response = await fetch("/api/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isbn: book.isbn, ...change }),
+    });
+    if (response.status === 404) error.textContent = old;
+    else if (!response.ok) error.textContent = "저장하지 못했습니다. 계속 안 되면 터미널에서 웹사이트를 껐다 켜 주세요.";
+    else {
+      const saved = (await response.json()).book;
+      // 옛 버전 서버는 모르는 항목을 그냥 지나친다. 정말 바뀌었는지 확인한다
+      if (["status", "finished_date"].some((name) => name in change && saved[name] !== change[name])) error.textContent = old;
+      else await loadLibrary();
+    }
+  } catch {
+    error.textContent = "웹사이트와 연결이 끊겼습니다. 터미널에서 다시 켜 주세요.";
+  }
+}
+
+async function drawDetail(book) {
+  if (!opened) return; // 접혀 있는 동안에는 적던 글도 그대로 둔다
+  if (!book) {
+    $("book").replaceChildren(el("p", "", "책장에서 책을 누르면 여기에 정보가 나옵니다."));
+    drawn = "";
+    return;
+  }
+  if (drawn === JSON.stringify(book)) return;
+  const sameBook = drawn && JSON.parse(drawn).isbn === book.isbn;
+  // 적던 문장과 아직 저장하지 않은 별점, 날짜는 다시 그려도 남긴다
+  const draft = { quote: "", score: "", date: "" };
+  if (sameBook) {
+    const typed = (input) => (input && input.value !== input.defaultValue ? input.value : "");
+    draft.quote = $("book").querySelector("textarea")?.value || "";
+    draft.score = typed($("book").querySelector(".rate input"));
+    draft.date = typed($("book").querySelector(".when input"));
+  }
+  drawn = JSON.stringify(book);
+
+  const about = el("div", "about"), cover = el("div", "cover"), info = el("div");
+  const none = el("div", "none", "표지를 찾는 중…"), published = el("p"), source = el("p");
+  cover.append(none);
+  info.append(el("h3", "", book.title), el("p", "", book.author || "저자 정보 없음"), published, source);
+  if (book.review) info.append(el("p", "review", book.review));
+  info.append(button("plain", "이 책 이야기하기", () => { $("question").value = `'${book.title}' `; $("question").focus(); }));
+  about.append(cover, info);
+  $("book").replaceChildren(about, ...drawStatus(book, draft));
+  // 별점과 발췌 문장은 "구매한 책"에서만 적는다
+  if (book.status !== "위시리스트") $("book").append(drawMine(book, draft));
+  if (!sameBook) $("book").scrollTop = 0;
+
+  if (!found[book.isbn]) {
+    published.textContent = "출판 정보를 찾는 중…";
+    try {
+      const response = await fetch("/api/book?isbn=" + book.isbn);
+      const data = response.ok ? await response.json() : {};
+      if (data.link) found[book.isbn] = data;
+    } catch { /* 못 찾아도 나머지 정보는 그대로 보여 준다 */ }
+  }
+  const data = found[book.isbn] || {};
+  const year = (data.published || "").match(/^\d{4}/);
+  published.textContent = [data.publisher, year && `${year[0]}년 출간`].filter(Boolean).join(", ") || "출판 정보 없음";
+  none.textContent = "표지 없음";
+  const image = coverImage(data.cover, book.title);
+  if (image) {
+    image.onerror = () => cover.replaceChildren(none);
+    cover.replaceChildren(image);
+  }
+  if (/^https:\/\//.test(data.link || "")) addInline(source, `[출처: YES24](${data.link})`);
+}
+
+// 상태 바꾸기 버튼. 완독한 책에는 다 읽은 날짜를 적는 칸도 보여 준다
+function drawStatus(book, draft) {
+  const row = el("div", "status"), error = el("p", "error");
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", "상태 바꾸기");
+  error.setAttribute("role", "alert");
+  for (const status of ["위시리스트", "구매함", "읽는 중", "완독"]) {
+    const choice = button("plain", status, () => { if (status !== book.status) saveBook(book, { status }, error); });
+    choice.setAttribute("aria-pressed", status === book.status);
+    row.append(choice);
+  }
+  if (book.status !== "완독") return [row, error];
+
+  const form = el("form", "score when"), label = el("label", "", "다 읽은 날"), input = el("input");
+  Object.assign(input, { type: "date", id: "finished", defaultValue: book.finished_date || "" });
+  input.value = draft.date || book.finished_date || "";
+  label.htmlFor = "finished";
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (input.value) saveBook(book, { finished_date: input.value }, error);
+    else error.textContent = "다 읽은 날을 골라 주세요.";
+  };
+  form.append(label, input, el("button", "plain", "저장"));
+  return [row, form, error];
+}
+
+// 별점과 발췌 문장을 적는 곳
+function drawMine(book, draft) {
+  const mine = el("div", "mine"), stars = el("div", "stars"), quotes = el("ul", "quotes"), error = el("p", "error");
+  error.setAttribute("role", "alert");
+
+  const save = (change) => saveBook(book, change, error);
+
+  // 별을 점수만큼 채운다. 4.3점이면 별 네 개는 가득, 다섯 번째는 30%만 찬다
+  function fillStars(score) {
+    [...stars.children].forEach((star, i) => {
+      const part = Math.min(Math.max(score - i, 0), 1);
+      star.firstChild.style.setProperty("--fill", Math.round(part * 100) + "%");
+    });
+  }
+  for (let score = 1; score <= 5; score++) {
+    const star = button("", null, () => { input.value = score.toFixed(1); save({ rating: score }); });
+    star.setAttribute("aria-label", `별점 ${score}점으로 저장`);
+    star.append(el("span"));
+    stars.append(star);
+  }
+
+  // 점수를 직접 적는 칸. 적는 동안 별이 미리 채워지고, Enter나 저장을 누르면 저장된다
+  const rate = el("div", "rate"), form = el("form", "score"), input = el("input");
+  const saved = book.rating ? Number(book.rating).toFixed(1) : "";
+  Object.assign(input, { type: "number", min: 1, max: 5, step: 0.1, defaultValue: saved, placeholder: "4.3" });
+  input.value = draft.score || saved;
+  input.setAttribute("aria-label", "별점 (1.0점부터 5.0점까지)");
+  input.oninput = () => { error.textContent = ""; fillStars(Number(input.value)); };
+  form.noValidate = true; // 안내 문구를 한국어로 직접 보여 준다
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const score = Number(input.value);
+    if (!(score >= 1 && score <= 5) || Number(score.toFixed(1)) !== score) {
+      error.textContent = "별점은 1.0점부터 5.0점까지, 소수점 한 자리로 적어 주세요. 예: 4.3";
+      return;
+    }
+    save({ rating: score });
+  };
+  form.append(input, el("span", "", "/ 5.0"), el("button", "plain", "저장"));
+  rate.append(stars, form);
+  fillStars(Number(input.value));
+
+  for (const text of book.quotes || []) {
+    const row = el("li");
+    row.append(el("span", "", text), button("", "지우기", () => { if (confirm("이 문장을 지울까요?\n\n" + text)) save({ remove_quote: text }); }));
+    quotes.append(row);
+  }
+
+  const box = el("textarea");
+  box.rows = 2;
+  box.value = draft.quote;
+  box.placeholder = "기억하고 싶은 문장을 적어 두세요";
+  box.setAttribute("aria-label", "발췌한 문장");
+  const add = button("plain", "문장 저장", async () => {
+    const text = box.value.trim();
+    if (!text) { box.focus(); return; }
+    add.disabled = true;
+    box.value = "";
+    await save({ quote: text });
+    if (error.textContent) box.value = text; // 실패하면 적은 글을 돌려놓는다
+    add.disabled = false;
+  });
+
+  mine.append(el("h4", "", saved ? `별점 ${saved}점` : "별점"), rate, el("h4", "", "발췌한 문장"), quotes, box, add);
+  rate.after(error); // 안내 문구는 별점 바로 아래에 보여 준다
+  return mine;
+}
+
+// ---------- 대화 ----------
+// 답 안의 **굵은 글씨**, [이름](주소), 그냥 주소를 바꾼다. 주소는 http(s)만 링크로 만든다
+function addInline(node, text) {
+  const pattern = /\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()"'\]]+)/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    node.append(text.slice(last, match.index));
+    if (match[1]) {
+      const bold = el("strong");
+      addInline(bold, match[1]);
+      node.append(bold);
+    } else {
+      const link = el("a", "", match[2] || match[4]);
+      link.href = match[3] || match[4];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      node.append(link);
+    }
+    last = match.index + match[0].length;
+  }
+  node.append(text.slice(last));
+}
+
+function addAnswer(node, text) {
+  let list = null;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const item = line.match(/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)/);
+    if (item) {
+      const kind = item[1] ? "OL" : "UL";
+      if (!list || (list.tagName !== kind && !/^\s/.test(line))) {
+        list = el(kind);
+        if (item[1]) list.start = Number(item[1]);
+        node.append(list);
+      }
+      const row = el("li");
+      addInline(row, item[2]);
+      list.append(row);
+    } else if (list && /^\s/.test(line)) { // 목록 아래 들여 쓴 줄은 같은 항목에 붙인다
+      list.lastChild.append(el("br"));
+      addInline(list.lastChild, line.trim());
+    } else {
+      list = null;
+      const paragraph = el("p");
+      addInline(paragraph, line.replace(/^#+\s*/, ""));
+      node.append(paragraph);
+    }
+  }
+}
+
+// 답에 나온 책 옆에 표지를 붙인다. 예스24 링크나 제목이 들어 있는 줄을 찾는다
+function addCovers(node, covers) {
+  const used = new Set();
+  for (const row of node.querySelectorAll("li, p:not(.used)")) {
+    const links = [...row.querySelectorAll("a")].map((link) => link.href);
+    const book =
+      covers.find((item) => links.includes(item.link)) ||
+      covers.filter((item) => row.tagName === "LI" && row.textContent.includes(item.title)).sort((a, b) => b.title.length - a.title.length)[0];
+    const image = book && !used.has(book.link) && coverImage(book.cover, book.title);
+    if (!image) continue;
+    used.add(book.link);
+    image.onerror = () => image.remove();
+    row.classList.add("with-cover");
+    row.prepend(image);
+  }
+}
+
+function startChat() {
+  chatId = newId();
+  const hello = el("div"), choices = el("div");
+  hello.id = "hello";
+  for (const text of EXAMPLES) {
+    const button = el("button", "plain", text);
+    button.type = "button";
+    button.onclick = () => send(text);
+    choices.append(button);
+  }
+  hello.append(el("h3", "", "무슨 책 이야기를 할까요?"), choices);
+  $("log").replaceChildren(hello);
+}
+
+function show(node) { $("log").append(node); $("log").scrollTop = $("log").scrollHeight; }
+
+async function send(question) {
+  question = question.trim();
+  if (!question || busy) return;
+  busy = $("send").disabled = $("reset").disabled = true;
+  $("hello")?.remove();
+  $("question").value = "";
+  fit();
+  const asked = el("div", "me", question);
+  show(asked);
+  const reply = el("div", "ai");
+  reply.append(el("p", "wait", "생각하는 중…"));
+  show(reply);
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, question }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    reply.replaceChildren();
+    const used = [...new Set(data.tools)].map((name) => TOOL_NAMES[name] || name);
+    if (used.length) reply.append(el("p", "used", "사용한 도구: " + used.join(", ")));
+    addAnswer(reply, data.answer || "답이 비어 있습니다. 다시 물어봐 주세요.");
+    addCovers(reply, data.covers || []);
+  } catch (error) {
+    const lost = error instanceof TypeError || error instanceof SyntaxError;
+    reply.replaceChildren(el("p", "error", lost ? "웹사이트와 연결이 끊겼습니다. 터미널에서 다시 켜 주세요." : error.message));
+    if (!$("question").value) $("question").value = question; // 다시 보낼 수 있게 질문을 돌려놓는다
+    fit();
+  }
+  busy = $("send").disabled = $("reset").disabled = false;
+  $("log").scrollTop = asked.offsetTop - $("log").offsetTop - 14; // 긴 답도 처음부터 읽게 질문을 맨 위에 둔다
+  $("question").focus();
+  loadLibrary(); // 저장한 책이 책장에 바로 보이게 한다
+}
+
+function fit() { const box = $("question"); box.style.height = "auto"; box.style.height = box.scrollHeight + 2 + "px"; box.style.overflowY = box.scrollHeight > 158 ? "auto" : "hidden"; }
+
+$("form").onsubmit = (event) => { event.preventDefault(); send($("question").value); };
+$("question").oninput = fit;
+$("question").onkeydown = (event) => {
+  // Enter는 보내기, Shift+Enter는 줄바꿈. 한글을 조합하는 중에는 보내지 않는다
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send($("question").value); }
+};
+$("find").oninput = drawLibrary;
+$("fold").onclick = () => openDetail(!opened);
+$("reset").onclick = () => { startChat(); $("question").focus(); };
+
+startChat();
+loadLibrary();
+</script>
+</body>
+</html>
