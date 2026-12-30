@@ -106,6 +106,19 @@ async def save(request: Request) -> JSONResponse:
     return JSONResponse(json.loads(text))
 
 
+async def delete(request: Request) -> JSONResponse:
+    """책 정보에서 삭제 버튼을 누른 책을 delete_book 도구로 지운다."""
+    body = await read_json(request)
+    if not body or not isinstance(body.get("isbn"), str) or not isinstance(body.get("title"), str):
+        return JSONResponse({"error": "잘못된 요청입니다."}, status_code=400)
+    result = await request.app.state.mcp.call_tool("delete_book", {"isbn": body["isbn"], "title": body["title"]})
+    text = result.content[0].text if result.content else ""
+    if result.is_error:
+        print(f"  [오류] {text}")
+        return JSONResponse({"error": "삭제하지 못했습니다. 다시 시도해 주세요."}, status_code=400)
+    return JSONResponse(json.loads(text))
+
+
 def books_in(text: str) -> list[dict]:
     """도구 결과 글자에서 책 목록을 꺼낸다. 책 목록이 아니면 빈 목록을 돌려준다."""
     try:
@@ -160,6 +173,7 @@ app = Starlette(
         Route("/api/library", library),
         Route("/api/book", book),
         Route("/api/save", save, methods=["POST"]),
+        Route("/api/delete", delete, methods=["POST"]),
         Route("/api/chat", chat, methods=["POST"]),
     ],
     # 내 컴퓨터 주소로 들어온 요청만 받는다

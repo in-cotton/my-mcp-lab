@@ -1,4 +1,4 @@
-"""독서 도우미 MCP 서버. 예스24에서 책을 찾고, 내 서재(산 책, 읽은 책, 읽고 싶은 책)를 저장하고 보여 준다."""
+"""독서 도우미 MCP 서버. 예스24에서 책을 찾고, 내 서재(산 책, 읽은 책, 읽고 싶은 책)를 저장하고, 보여 주고, 지운다."""
 
 import json
 import sqlite3
@@ -24,7 +24,7 @@ SOURCE = "출처: YES24"  # 예스24 약관에 따라 책 정보를 보여 줄 �
 KEY_GUIDE = (
     "find_books를 쓰려면 예스24 API 키가 필요합니다. https://developers.yes24.com 에서 무료로 발급받아 "
     f"{ENV_FILE} 파일의 YES24_API_KEY= 뒤에 직접 넣어 주세요. 키를 채팅에 적지 마세요. "
-    "키가 없어도 save_book과 get_my_library는 쓸 수 있습니다."
+    "키가 없어도 save_book, get_my_library, delete_book은 쓸 수 있습니다."
 )
 
 # search에서 고를 수 있는 분야. 왼쪽은 우리가 쓰는 말, 오른쪽은 예스24가 쓰는 값
@@ -254,6 +254,32 @@ def get_my_library(status: Status | None = None, keyword: str = "") -> dict:
         and (word in squash(book["title"]) or word in squash(book["author"]))
     ]
     return {"count": len(found), "books": found}
+
+
+@server.tool()
+def delete_book(isbn: str, title: str) -> dict:
+    """내 서재에서 책 한 권을 지운다. 별점, 감상, 발췌 문장도 함께 지워지고 되돌릴 수 없다.
+
+    언제 쓰나: 사용자가 위시리스트나 내 서재에서 책을 삭제하거나 빼 달라고 분명히 말했을 때만.
+    지우기 전에 get_my_library로 책을 찾아 제목과 함께 지워질 기록을 알려 주고, 정말 지울지 묻는다. 사용자가 그렇다고 답한 다음에 쓴다.
+    샀거나 다 읽었다는 말은 삭제가 아니다. 그때는 save_book으로 상태를 바꾼다. 발췌 문장만 지울 때도 save_book의 remove_quote를 쓴다.
+
+    isbn과 title은 get_my_library에 나온 그대로 넣는다. 둘이 같은 책이 아니면 지우지 않는다. 한 번에 한 권만 지운다.
+
+    사용자가 할 만한 말: "모순은 위시리스트에서 빼 줘", "내 서재에서 이 책 삭제해 줘", "잘못 저장한 책 지워 줘"
+    """
+    isbn = isbn.replace("-", "").replace(" ", "")
+    with closing(connect()) as conn, conn:
+        row = conn.execute("SELECT * FROM books WHERE isbn = ?", (isbn,)).fetchone()
+        if not row:
+            raise ToolError("내 서재에 없는 책입니다. get_my_library로 저장된 책을 확인해 주세요.")
+        # ISBN을 잘못 넣어 엉뚱한 책을 지우지 않게 제목도 맞는지 본다
+        if squash(title) != squash(row["title"]):
+            raise ToolError(f"이 ISBN은 '{row['title']}'입니다. 제목이 달라서 지우지 않았습니다.")
+        book = with_quotes(conn, row)
+        conn.execute("DELETE FROM quotes WHERE isbn = ?", (isbn,))
+        conn.execute("DELETE FROM books WHERE isbn = ?", (isbn,))
+    return {"result": "삭제함", "book": book}
 
 
 if __name__ == "__main__":

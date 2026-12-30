@@ -16,17 +16,22 @@ BASE_URL = os.getenv("AI_BASE_URL", "https://hackathon.jitda.io/llm/v1")
 MODEL = os.getenv("AI_MODEL", "jitda-chat")
 RULES = (
     "너는 내 독서 생활을 돕는 도우미다. 내 책 기록과 책 정보는 추측하지 말고 도구로 찾아보고, 없으면 없다고 답한다. "
-    "find_books로 찾은 책을 소개할 때는 '출처: YES24'와 링크를 함께 보여 준다. 내가 저장해 달라고 한 책만 저장한다. API 키를 채팅으로 묻지 않는다. 한국어로 짧게 답한다."
+    "find_books로 찾은 책을 소개할 때는 '출처: YES24'와 링크를 함께 보여 준다. 내가 저장해 달라고 한 책만 저장한다. 책을 삭제하기 전에는 제목을 말하고 정말 지울지 먼저 묻는다. API 키를 채팅으로 묻지 않는다. 한국어로 짧게 답한다."
 )
+
+
+MAX_TOOL_TURNS = 15  # 질문 하나에 도구를 부를 수 있는 횟수
 
 
 async def ask(ai: AsyncOpenAI, mcp: Client, tools: list[dict], messages: list[dict]) -> str:
     """AI에게 대화와 도구 목록을 보낸다. AI가 도구를 고르면 MCP 서버에서 실행하고 다시 묻는다."""
-    for _ in range(5):
+    for turn in range(MAX_TOOL_TURNS + 1):  # 마지막 한 번은 도구 결과를 보고 답하는 차례다
         response = await ai.chat.completions.create(
             model=MODEL, messages=messages, tools=tools, reasoning_effort="none"
         )
         message = response.choices[0].message
+        if message.tool_calls and turn == MAX_TOOL_TURNS:
+            break
         messages.append(message.model_dump(exclude_none=True))
         if not message.tool_calls:
             return message.content or ""
@@ -35,7 +40,7 @@ async def ask(ai: AsyncOpenAI, mcp: Client, tools: list[dict], messages: list[di
             result = await mcp.call_tool(call.function.name, json.loads(call.function.arguments or "{}"))
             text = "\n".join(part.text for part in result.content if part.type == "text")
             messages.append({"role": "tool", "tool_call_id": call.id, "content": text or "결과 없음"})
-    return "도구를 다섯 번 넘게 불러서 멈췄습니다."
+    return f"도구를 {MAX_TOOL_TURNS}번 넘게 부르려고 해서 멈췄습니다. 질문을 나눠서 다시 해 주세요."
 
 
 async def get_tools(mcp: Client) -> list[dict]:
